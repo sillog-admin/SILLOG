@@ -599,6 +599,41 @@ final class ChatTests: XCTestCase {
         XCTAssertTrue(CodexAppServerClient.budgetNote(count: limit * 2 / 3 + 1).contains("instead of searching"), "past two thirds it says to read, not search")
     }
 
+    // The app server leaves U+2028, U+2029 and U+0085 raw inside strings; a Notion page with one once ended the answer in a JSON error
+    func testCodexLinesKeepUnicodeLineBreaksInsideStrings() async throws {
+        let pipe = Pipe()
+        pipe.fileHandleForWriting.write(Data("{\"text\":\"a\u{2028}b\u{2029}c\u{0085}d\"}\n\n{\"n\":1}\r\n{\"last\":true}".utf8))
+        try pipe.fileHandleForWriting.close()
+        var lines = JSONLines(pipe.fileHandleForReading)
+        let first = try await lines.next(), second = try await lines.next(), third = try await lines.next(), end = try await lines.next()
+        XCTAssertEqual(first?["text"]?.stringValue, "a\u{2028}b\u{2029}c\u{0085}d")
+        XCTAssertEqual(second?["n"]?.doubleValue, 1, "an empty line and a CRLF ending are skipped like before")
+        XCTAssertEqual(third?["last"]?.boolValue, true, "the last line needs no newline")
+        XCTAssertNil(end)
+    }
+
+    // Codex doesn't hold a model to the string-only schema, so numbers and objects reached the tools and failed to decode
+    func testToolArgumentsAcceptWhatModelsSendBesideStrings() async throws {
+        let args = try ChatTools.arguments(#"{"id":"node:1","hops":2,"start":1.5,"flag":true,"arguments":{"id":"p/1"},"none":null}"#)
+        XCTAssertEqual(args, ["id": "node:1", "hops": "2", "start": "1.5", "flag": "true", "arguments": #"{"id":"p/1"}"#])
+        XCTAssertEqual(try ChatTools.arguments(""), [:], "a tool without arguments may get none")
+        XCTAssertThrowsError(try ChatTools.arguments("[1]"))
+        for text in [#"{"id":"p"}"#, #""{\"id\":\"p\"}""#] {
+            XCTAssertEqual(try ChatTools.objectArgument(text), ["id": "p"], text)
+        }
+        XCTAssertEqual(try ChatTools.objectArgument(""), [:])
+        XCTAssertThrowsError(try ChatTools.objectArgument("id: p")) { error in
+            XCTAssertEqual(error.localizedDescription, tr("arguments에는 도구 인자를 JSON 객체로 넣으세요."))
+        }
+
+        let db = try SillogDatabase.inMemory()
+        let task = try await db.writer.write { conn in
+            try GraphTx(conn).upsertNode(label: NodeLabel.task, key: "t", subtype: nil, title: "전환", props: [:], at: 1_000)
+        }
+        let related = try await ChatTools(db: db, scope: .init()).execute(.init(id: "a", name: "get_related", arguments: "{\"id\":\"node:\(task)\",\"hops\":2}"))
+        XCTAssertTrue(related.text.hasPrefix("node:\(task) | Task | 전환"))
+    }
+
     func testAStepThatReadsByIdShowsTheTitleOfWhatItRead() {
         let read = ChatToolCall(id: "a", name: "read_context", arguments: #"{"id":"node:833","start":"1"}"#)
         let sources = [ChatSource(id: "other", title: "대화 · 다른 것", location: "", excerpt: ""), ChatSource(id: "node:833", title: "업무 · 주간 보고", location: "", excerpt: "")]

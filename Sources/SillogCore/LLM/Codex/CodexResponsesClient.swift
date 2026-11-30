@@ -266,7 +266,8 @@ public final class CodexResponsesClient: LLMClient, @unchecked Sendable {
         var model = fallbackModel, promptTokens = 0, completionTokens = 0
         var completed = false
 
-        for line in raw.split(whereSeparator: \.isNewline) {
+        // SSE lines end only at CR, LF or CRLF; isNewline also broke at a U+2028 inside a JSON string and dropped that event.
+        for line in raw.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }) {
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             if payload == "[DONE]" { break }
