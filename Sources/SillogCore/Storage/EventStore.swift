@@ -8,12 +8,18 @@ public struct EventStore: Sendable {
 
     public init(_ db: SillogDatabase) { self.db = db }
 
+    // Line readers such as AsyncBytes.lines also end lines at U+2028, U+2029 and U+0085, so collected text keeps plain "\n".
+    static func plainLineBreaks(_ text: String) -> String {
+        text.replacingOccurrences(of: "[\u{2028}\u{2029}\u{85}]", with: "\n", options: .regularExpression)
+    }
+
     // MARK: 쓰기
 
     @discardableResult
     public func insert(_ observation: Observation) throws -> Int64 {
         try db.writer.write { conn in
             var copy = observation
+            copy.windowTitle = copy.windowTitle.map(Self.plainLineBreaks)
             try copy.insert(conn)
             return copy.id ?? conn.lastInsertedRowID
         }
@@ -22,6 +28,7 @@ public struct EventStore: Sendable {
     /// 같은 텍스트는 해시로 한 번만 저장한다.
     @discardableResult
     public func upsertText(_ text: String, source: String, at: Double) throws -> Int64 {
+        let text = Self.plainLineBreaks(text)
         let hash = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
         return try db.writer.write { conn in
             if let id = try Int64.fetchOne(conn, sql: "SELECT id FROM text_snapshots WHERE hash = ?", arguments: [hash]) { return id }
@@ -136,7 +143,7 @@ public struct EventStore: Sendable {
             for message in messages {
                 try conn.execute(sql: """
                     INSERT OR IGNORE INTO chat_messages(ts, tool, session_id, cwd, text, ingested_at) VALUES (?, ?, ?, ?, ?, ?)
-                    """, arguments: [message.ts, message.tool, message.sessionId, message.cwd, message.text, message.ingestedAt])
+                    """, arguments: [message.ts, message.tool, message.sessionId, message.cwd, Self.plainLineBreaks(message.text), message.ingestedAt])
                 inserted += conn.changesCount
             }
             for (path, offset) in cursors {

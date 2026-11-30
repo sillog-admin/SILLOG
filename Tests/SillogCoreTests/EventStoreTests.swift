@@ -53,4 +53,36 @@ final class EventStoreTests: XCTestCase {
         XCTAssertEqual(spans.first?.endTs, 160)
         XCTAssertTrue(try store.idleSpans(from: 200, to: 300).isEmpty)
     }
+
+    func testCollectedTextKeepsPlainLineBreaks() throws {
+        let db = try SillogDatabase.inMemory()
+        let store = EventStore(db)
+        let text = try store.upsertText("발표 대본\u{2028}둘째 줄\u{2029}셋째\u{85}끝", source: "ax", at: 1)
+        XCTAssertEqual(try store.upsertText("발표 대본\n둘째 줄\n셋째\n끝", source: "ax", at: 2), text)
+        XCTAssertEqual(try store.texts(ids: [text]), [text: "발표 대본\n둘째 줄\n셋째\n끝"])
+        let id = try store.insert(Observation(ts: 1, trigger: "app_activate", appBundle: "com.apple.Notes", appName: "메모", windowTitle: "메모\u{2028}제목"))
+        try store.insertChatMessages([ChatMessage(ts: 1, tool: "claude-code", sessionId: "s", cwd: nil, text: "붙여 넣은\u{2028}글")])
+        try db.writer.read { conn in
+            XCTAssertEqual(try String.fetchOne(conn, sql: "SELECT window_title FROM observations WHERE id = ?", arguments: [id]), "메모\n제목")
+            XCTAssertEqual(try String.fetchOne(conn, sql: "SELECT text FROM chat_messages"), "붙여 넣은\n글")
+        }
+    }
+
+    func testMigrationGivesStoredRecordsPlainLineBreaks() throws {
+        let queue = try DatabaseQueue()
+        try SillogDatabase.migrator.migrate(queue, upTo: "v23-composed-file-keys")
+        try queue.write { conn in
+            try conn.execute(sql: "INSERT INTO text_snapshots(hash, source, text, created_at) VALUES ('raw', 'ax', ?, 1)", arguments: ["발표 대본\u{2028}둘째 줄"])
+            try conn.execute(sql: "INSERT INTO observations(ts, trigger_kind, app_bundle, app_name, window_title) VALUES (1, 'app_activate', 'a', 'A', ?)", arguments: ["제목\u{2029}"])
+            try conn.execute(sql: "INSERT INTO chat_messages(ts, tool, session_id, text, ingested_at) VALUES (1, 'claude-code', 's', ?, 1)", arguments: ["줄\u{85}바꿈"])
+        }
+        try SillogDatabase.migrator.migrate(queue)
+        try queue.read { conn in
+            XCTAssertEqual(try String.fetchOne(conn, sql: "SELECT text FROM text_snapshots"), "발표 대본\n둘째 줄")
+            XCTAssertEqual(try String.fetchOne(conn, sql: "SELECT window_title FROM observations"), "제목\n")
+            XCTAssertEqual(try String.fetchOne(conn, sql: "SELECT text FROM chat_messages"), "줄\n바꿈")
+            // The search index is rebuilt for the new text, so a phrase across the old separator is found.
+            XCTAssertEqual(try Int.fetchOne(conn, sql: "SELECT COUNT(*) FROM text_snapshots_chat_fts WHERE text_snapshots_chat_fts MATCH ?", arguments: ["\"본\n둘\""]), 1)
+        }
+    }
 }
