@@ -260,13 +260,36 @@ public enum CodexRuntime {
     }
 }
 
+/// Newline-delimited JSON read from a pipe.
+struct JSONLines {
+    private var bytes: FileHandle.AsyncBytes.AsyncIterator
+
+    init(_ handle: FileHandle) { bytes = handle.bytes.makeAsyncIterator() }
+
+    /// Args: none.
+    /// Returns: the next line's JSON object, or nil at the end of the stream.
+    /// Raises: read errors, and decoding errors for a line that isn't JSON.
+    mutating func next() async throws -> [String: JSONValue]? {
+        // Only LF ends a message. AsyncBytes.lines also breaks at U+2028, U+2029 and U+0085, which the app server
+        // leaves raw inside JSON strings and echoes tool results back in item/completed, so a tool result or pasted text
+        // holding one cut a line in two and stopped the answer.
+        var line = Data()
+        while let byte = try await bytes.next() {
+            guard byte == 10 else { line.append(byte); continue }
+            if line.last == 13 { line.removeLast() }
+            if !line.isEmpty { return try JSONDecoder().decode(JSONValue.self, from: line).objectValue }
+        }
+        return line.isEmpty ? nil : try JSONDecoder().decode(JSONValue.self, from: line).objectValue
+    }
+}
+
 /// 한 작업에만 쓰는 stdio 연결. 사용자 Codex 설정·MCP·로그인 파일을 변경하거나 공유하지 않는다.
 private final class CodexServerConnection: @unchecked Sendable {
     let directory: URL
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
-    private var lines: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator
+    private var lines: JSONLines
     private var requestID = 0
     private var pending: [[String: JSONValue]] = []
     private let lock = NSLock()
@@ -291,7 +314,7 @@ private final class CodexServerConnection: @unchecked Sendable {
         process.environment = childEnvironment
         process.currentDirectoryURL = directory
         process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
-        lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
+        lines = JSONLines(output.fileHandleForReading)
         process.terminationHandler = { [directory] _ in try? FileManager.default.removeItem(at: directory) }
     }
 
@@ -335,8 +358,7 @@ private final class CodexServerConnection: @unchecked Sendable {
     /// Returns: 파이프의 다음 JSON 메시지.
     /// Raises: 읽기·디코딩 오류.
     private func readLine() async throws -> [String: JSONValue]? {
-        guard let line = try await lines.next() else { return nil }
-        return try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)).objectValue
+        try await lines.next()
     }
 
     /// Args: method·params는 초기화 단계의 순차 RPC 요청이다.

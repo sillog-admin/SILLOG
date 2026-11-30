@@ -31,6 +31,10 @@ final class RemoteReadConnectorTests: XCTestCase {
         let error = Data(#"{"jsonrpc":"2.0","id":"request","error":{"code":-32602,"message":"invalid arguments"}}"#.utf8)
         XCTAssertThrowsError(try RemoteReadSession.decodeReply(error, id: "request"))
         XCTAssertNil(try RemoteReadSession.decodeReply(error, id: "other-request"))
+        // A keep-alive event between the server's messages is skipped, not a failed read
+        XCTAssertNil(try RemoteReadSession.decodeReply(Data("ping".utf8), id: "request"))
+        let reply = Data("{\"jsonrpc\":\"2.0\",\"id\":\"request\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"줄\u{2028}바꿈\"}]}}".utf8)
+        XCTAssertEqual(try RemoteReadSession.decodeReply(reply, id: "request").map(RemoteReadSession.text), "줄\u{2028}바꿈")
     }
 
     func testDiscoveryCannotSendCredentialsToOtherHosts() throws {

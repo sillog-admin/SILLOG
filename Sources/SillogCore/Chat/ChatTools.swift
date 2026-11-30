@@ -46,6 +46,40 @@ public struct ChatTools: Sendable {
         ]))
     }
 
+    /// Args: text is a tool call's JSON arguments.
+    /// Returns: each argument as the string the tools read: numbers and booleans as written, objects and arrays as JSON.
+    /// Raises: ChatToolError when the arguments aren't a JSON object.
+    static func arguments(_ text: String) throws -> [String: String] {
+        // Codex doesn't hold a model to the string-only schema, so {"hops": 2} or an object for arguments arrive as themselves.
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "null" { return [:] }
+        guard let object = (try? JSONDecoder().decode(JSONValue.self, from: Data(trimmed.utf8)))?.objectValue else {
+            throw ChatToolError.unavailable(tr("도구 인자는 JSON 객체여야 합니다."))
+        }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.withoutEscapingSlashes]
+        return object.compactMapValues { value in
+            switch value {
+            case .string(let text): text
+            case .number(let number): number.rounded() == number && abs(number) < 1e15 ? String(Int64(number)) : String(number)
+            case .bool(let flag): String(flag)
+            case .null: nil
+            case .array, .object: String(decoding: (try? encoder.encode(value)) ?? Data(), as: UTF8.self)
+            }
+        }
+    }
+
+    /// Args: text is the JSON object a remote connector's tool takes, sent as a string.
+    /// Returns: that object; an empty string means no arguments.
+    /// Raises: ChatToolError when the text is neither a JSON object nor a string holding one.
+    static func objectArgument(_ text: String) throws -> [String: JSONValue] {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return [:] }
+        var value = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        // A model that encodes the object twice sends a JSON string holding it.
+        if case .string(let inner)? = value { value = try? JSONDecoder().decode(JSONValue.self, from: Data(inner.utf8)) }
+        guard let object = value?.objectValue else { throw ChatToolError.unavailable(tr("arguments에는 도구 인자를 JSON 객체로 넣으세요.")) }
+        return object
+    }
+
     var specs: [ToolSpec] {
         var tools: [ToolSpec] = []
         if scope.useActivity || scope.projectID != nil {
@@ -105,7 +139,7 @@ public struct ChatTools: Sendable {
     /// Raises: 허용하지 않은 도구·경로, 잘못된 인자, 파일·DB·네트워크 오류.
     func execute(_ call: ChatToolCall) async throws -> ChatToolOutput {
         guard specs.contains(where: { $0.name == call.name }) else { throw ChatToolError.unavailable(tr("허용하지 않은 도구입니다: \(call.name)")) }
-        let args = try JSONDecoder().decode([String: String].self, from: Data(call.arguments.utf8))
+        let args = try Self.arguments(call.arguments)
         if let prefix = call.name.split(separator: "_").first, remoteConnectors.contains(String(prefix)),
            let connector = RemoteReadConnector(rawValue: String(prefix)) {
             let remote = RemoteReadSession(connector, token: try await connectorToken(connector.rawValue))
@@ -113,8 +147,7 @@ public struct ChatTools: Sendable {
                 let tools = try await remote.readTools()
                 return .init(text: JSONValue.encodeObject(["tools": .array(tools.map(JSONValue.object))]))
             }
-            let arguments = try JSONDecoder().decode([String: JSONValue].self, from: Data((args["arguments"] ?? "{}").utf8))
-            let result = try await remote.call(args["tool"] ?? "", arguments: arguments)
+            let result = try await remote.call(args["tool"] ?? "", arguments: Self.objectArgument(args["arguments"] ?? ""))
             let body = String(RemoteReadSession.text(result).prefix(24000))
             let sources = RemoteReadSession.references(result).map {
                 ChatSource(id: "\(connector.rawValue):\($0.url)", title: $0.title, location: $0.url, excerpt: body)
