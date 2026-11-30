@@ -1817,6 +1817,8 @@
   "'%@'에 맞는 업무를 찾지 못했어요. 업무 이름이나 key를 확인하세요.": "No task matches '%@'. Check the task name or key.",
   "kind는 %@ 중 하나로 지정하세요.": "Set kind to one of %@.",
   "type은 %@ 중 하나로 지정하세요.": "Set type to one of %@.",
+  "도구 인자는 JSON 객체여야 합니다.": "Tool arguments must be a JSON object.",
+  "arguments에는 도구 인자를 JSON 객체로 넣으세요.": "Put the tool's arguments in arguments as a JSON object.",
   "task는 list_items type task 결과의 node: id로 지정하세요.": "Set task to a node: id from list_items type task.",
   "업무 외 오늘 %@": "Off task today: %@",
   "이 기간에는 세션이 없어요. 기간을 넓혀 보세요.": "No sessions in this period. Try a longer one.",

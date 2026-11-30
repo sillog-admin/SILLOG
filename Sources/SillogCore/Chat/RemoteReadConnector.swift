@@ -274,9 +274,12 @@ public actor RemoteReadSession {
         throw ChatToolError.unavailable(tr("커넥터에서 요청에 맞는 응답을 받지 못했습니다."))
     }
 
+    /// Args: data is one SSE event's data or a whole JSON body, id the request's JSON-RPC id.
+    /// Returns: the result of the reply to that request, or nil for anything else.
+    /// Raises: ChatToolError for an error reply or a reply without a result.
     static func decodeReply(_ data: Data, id: String) throws -> [String: JSONValue]? {
-        guard !data.isEmpty else { return nil }
-        let reply = try JSONDecoder().decode(JSONValue.self, from: data).objectValue ?? [:]
+        // A keep-alive or other event that isn't JSON is not the reply; a body that never parses ends as "no reply".
+        guard !data.isEmpty, let reply = (try? JSONDecoder().decode(JSONValue.self, from: data))?.objectValue else { return nil }
         guard reply["id"]?.stringValue == id else { return nil }
         if let error = reply["error"]?.objectValue {
             throw ChatToolError.unavailable(String((error["message"]?.stringValue ?? tr("커넥터 요청 실패")).prefix(1500)))

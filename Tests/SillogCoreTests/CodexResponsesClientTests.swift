@@ -240,6 +240,13 @@ final class CodexResponsesClientTests: XCTestCase {
         XCTAssertThrowsError(try CodexResponsesClient.parseEvents(raw, fallbackModel: "candidate"))
     }
 
+    // A U+2028 left raw inside an event's JSON once split the line, so the event with the answer was dropped
+    func testALineSeparatorInsideAnEventKeepsTheEvent() throws {
+        let raw = sse(["{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"arguments\":\"{\\\"title\\\":\\\"a\u{2028}b\\\"}\"}}", completed])
+        let result = try CodexResponsesClient.parseEvents(raw.replacingOccurrences(of: "\n", with: "\r\n"), fallbackModel: "candidate")
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: result.arguments), ["title": "a\u{2028}b"])
+    }
+
     func testReadsUsageWindows() async throws {
         StubURLProtocol.reset([.init(status: 200, body: #"""
         {"plan_type":"plus","rate_limit":{"allowed":true,
