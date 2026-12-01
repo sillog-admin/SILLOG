@@ -65,7 +65,7 @@ public enum RemoteReadConnector: String, CaseIterable, Sendable {
     var specs: [ToolSpec] {
         [ChatTools.spec("\(rawValue)_tools", "Looks up \(rawValue)'s search and read tools and their argument formats. Call it first, then use only the allowed tools.", [:]),
          ChatTools.spec("\(rawValue)_read", "Searches or reads \(rawValue)'s materials. Use a name and JSON arguments confirmed from tools. Writing, creating, and deleting cannot be run.",
-                        ["tool": "Name of a read tool received from tools", "arguments": "The tool's arguments as a JSON object string. Do not include secret values or the whole conversation."])]
+                        ["tool": "Name of a read tool, exactly one of: \(allowedTools.sorted().joined(separator: ", "))", "arguments": "The tool's arguments as a JSON object string. Do not include secret values or the whole conversation."])]
     }
 }
 
@@ -167,12 +167,16 @@ public actor RemoteReadSession {
         return collect(.object(result))
     }
 
+    /// Args: name is a read tool, with or without the connector's prefix since models send fetch for notion-fetch; arguments are its JSON arguments.
+    /// Returns: the tool's result.
+    /// Raises: ChatToolError when name is not one of the connector's read tools or the server reports an error.
     public func call(_ name: String, arguments: [String: JSONValue]) async throws -> [String: JSONValue] {
-        guard connector.allowedTools.contains(name) else {
-            throw ChatToolError.unavailable(tr("이 커넥터에서는 검색·읽기 도구만 실행할 수 있습니다: \(name)"))
+        guard let tool = [name, "\(connector.rawValue)-\(name)"].first(where: connector.allowedTools.contains) else {
+            let allowed = connector.allowedTools.sorted().joined(separator: ", ")
+            throw ChatToolError.unavailable(tr("실행할 수 없는 도구 이름입니다: \(name). 이 커넥터에서는 \(allowed)만 실행할 수 있습니다."))
         }
         try await initialize()
-        let result = try await request("tools/call", params: ["name": .string(name), "arguments": .object(arguments)])
+        let result = try await request("tools/call", params: ["name": .string(tool), "arguments": .object(arguments)])
         guard result["isError"]?.boolValue != true else {
             throw ChatToolError.unavailable(String(Self.text(result).prefix(1500)))
         }
