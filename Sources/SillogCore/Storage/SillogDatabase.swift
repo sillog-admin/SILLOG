@@ -369,6 +369,15 @@ public final class SillogDatabase: @unchecked Sendable {
         migrator.registerMigration("v23-composed-file-keys") { db in
             try FileKeys.composeStored(db)
         }
+        migrator.registerMigration("v24-plain-line-breaks") { db in
+            // Records collected before EventStore.plainLineBreaks. A text keeps its raw hash, which only dedupes new inserts.
+            for (table, column) in [("text_snapshots", "text"), ("observations", "window_title"), ("chat_messages", "text")] {
+                try db.execute(sql: """
+                    UPDATE \(table) SET \(column) = replace(replace(replace(\(column), char(8232), char(10)), char(8233), char(10)), char(133), char(10))
+                    WHERE instr(\(column), char(8232)) > 0 OR instr(\(column), char(8233)) > 0 OR instr(\(column), char(133)) > 0
+                    """)
+            }
+        }
         return migrator
     }
 }
