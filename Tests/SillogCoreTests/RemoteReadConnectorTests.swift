@@ -13,8 +13,24 @@ final class RemoteReadConnectorTests: XCTestCase {
         do {
             _ = try await client.call("notion-create-pages", arguments: [:])
             XCTFail("쓰기 도구는 서버에 요청하기 전에 차단해야 한다")
-        } catch {}
+        } catch {
+            // The model reads this and retries with a name it can use.
+            XCTAssertTrue(error.localizedDescription.contains("notion-fetch, notion-search"), error.localizedDescription)
+        }
         XCTAssertFalse(MCPFixture.calls.contains("tools/call"))
+    }
+
+    func testBareNameRunsTheToolTheSpecLists() async throws {
+        let read = RemoteReadConnector.notion.specs.first { $0.name == "notion_read" }
+        let tool = read?.parameters.objectValue?["properties"]?.objectValue?["tool"]?.objectValue?["description"]?.stringValue ?? ""
+        XCTAssertTrue(tool.contains("notion-fetch, notion-search"), tool)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MCPFixture.self]
+        MCPFixture.calledTools = []
+        let client = RemoteReadSession(.notion, token: "test-token", session: URLSession(configuration: config))
+        let result = try await client.call("fetch", arguments: ["id": "page-id"])
+        XCTAssertEqual(RemoteReadSession.text(result), "실제 본문")
+        XCTAssertEqual(MCPFixture.calledTools, ["notion-fetch"])
     }
 
     func testReadsSSEAfterNotificationAndCorrelatesResponseID() async throws {
@@ -74,6 +90,7 @@ final class RemoteReadConnectorTests: XCTestCase {
 
 private final class MCPFixture: URLProtocol {
     static var calls: [String] = []
+    static var calledTools: [String] = []
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -100,6 +117,7 @@ private final class MCPFixture: URLProtocol {
         ]]
         default:
             let params = object["params"] as? [String: Any] ?? [:]
+            if method == "tools/call" { Self.calledTools.append(params["name"] as? String ?? "") }
             if params["name"] as? String == "show_generations" {
                 result = ["structuredContent": ["items": [["id": "generation-id", "type": "image", "status": "completed"]]]]
             } else {

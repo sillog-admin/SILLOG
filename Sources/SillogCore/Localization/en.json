@@ -1612,7 +1612,7 @@
   "%@ 요청 주소가 올바르지 않습니다.": "Invalid %@ request address.",
   "공급자의 인증 주소를 확인할 수 없습니다.": "Couldn't verify the provider's sign-in address.",
   "커넥터 도구 목록을 끝까지 확인할 수 없습니다.": "Couldn't read the connector's full tool list.",
-  "이 커넥터에서는 검색·읽기 도구만 실행할 수 있습니다: %@": "Only search and read tools can run on this connector: %@",
+  "실행할 수 없는 도구 이름입니다: %@. 이 커넥터에서는 %@만 실행할 수 있습니다.": "Can't run a tool named %@. Only %@ can run on this connector.",
   "지원하지 않는 커넥터 통신 버전입니다.": "Unsupported connector protocol version.",
   "%@ 승인이 만료되었습니다. 다시 연결하세요.": "%@ authorization expired. Reconnect it.",
   "%@ 연결 HTTP %@": "%@ connection HTTP %@",
